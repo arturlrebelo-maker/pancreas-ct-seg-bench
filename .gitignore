@@ -1,0 +1,5 @@
+*.nii
+*.nii.gz
+data/
+seg/
+__pycache__/

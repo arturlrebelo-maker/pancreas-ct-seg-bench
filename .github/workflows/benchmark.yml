@@ -1,0 +1,97 @@
+name: Benchmark – TotalSegmentator on PanTS (training split)
+# Manual start only. Downloads the requested cases from the official sources, runs the model on CPU,
+# prints per-case metrics to the log. No images or masks are uploaded.
+on:
+  workflow_dispatch:
+    inputs:
+      casos:
+        description: "PanTS case numbers (1–9000), separated by spaces"
+        default: "44 47"
+      por_job:
+        description: "Cases per parallel job"
+        default: "2"
+permissions:
+  contents: read
+env:
+  LABELS_URL: http://www.cs.jhu.edu/~zongwei/dataset/PanTSMini_Label.tar.gz
+jobs:
+  plano:
+    runs-on: ubuntu-latest
+    outputs:
+      shards: ${{ steps.p.outputs.shards }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.12" }
+      - run: pip install -q numpy scipy pytest && python -m pytest bench -q
+      - id: p
+        env:
+          CASOS: ${{ inputs.casos }}
+          K: ${{ inputs.por_job }}
+        run: |
+          python3 - <<'PY'
+          import json, os
+          ids = sorted({int(x) for x in os.environ["CASOS"].split()})
+          assert ids and all(1 <= i <= 9000 for i in ids), "only training-split cases 1-9000 are allowed"
+          assert len(ids) <= 200, "at most 200 cases per run"
+          k = max(1, int(os.environ["K"]))
+          # cases of the same 1000-case archive go together (one download stream per job)
+          by = {}
+          for i in ids:
+              by.setdefault((i - 1) // 1000, []).append(i)
+          shards = [" ".join(map(str, v[j:j + k])) for v in by.values() for j in range(0, len(v), k)]
+          open(os.environ["GITHUB_OUTPUT"], "a").write("shards=" + json.dumps(shards) + "\n")
+          print(shards)
+          PY
+  correr:
+    needs: plano
+    runs-on: ubuntu-latest
+    timeout-minutes: 350
+    strategy:
+      fail-fast: false
+      max-parallel: 10
+      matrix:
+        casos: ${{ fromJson(needs.plano.outputs.shards) }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.12" }
+      - name: Install (CPU torch)
+        run: |
+          pip install -q torch torchvision --index-url https://download.pytorch.org/whl/cpu
+          pip install -q -r requirements.txt
+      - name: Download only these cases (streamed, nothing else is kept)
+        env:
+          CASOS: ${{ matrix.casos }}
+        run: |
+          mkdir -p raw_img raw_lab data/img data/lab
+          IMG=(); LAB=(); first=""
+          for n in $CASOS; do
+            c=$(printf 'PanTS_%08d' "$n"); [ -z "$first" ] && first=$n
+            IMG+=("*$c/*")
+            for s in pancreas pancreas_head pancreas_body pancreas_tail veins aorta; do LAB+=("*$c/segmentations/$s.nii.gz"); done
+          done
+          a=$(( (first - 1) / 1000 * 1000 + 1 )); b=$(( a + 999 ))
+          URL=$(printf 'https://huggingface.co/datasets/BodyMaps/PanTSMini/resolve/main/PanTSMini_ImageTr_%08d_%08d.tar.gz?download=true' $a $b)
+          curl -sL "$LABELS_URL" | tar -xz -C raw_lab --wildcards "${LAB[@]}" || true
+          curl -sL "$URL" | tar -xz -C raw_img --wildcards "${IMG[@]}"
+          for n in $CASOS; do
+            c=$(printf 'PanTS_%08d' "$n")
+            mv "$(find raw_img -type d -name "$c" | head -1)" data/img/
+            mv "$(find raw_lab -type d -name "$c" | head -1)" data/lab/
+          done
+          ls data/img data/lab
+      - name: Run model and compute metrics
+        run: |
+          mkdir -p seg
+          for d in data/img/*; do
+            c=$(basename "$d"); f=$(ls "$d"/*.nii* | head -1)
+            TotalSegmentator -i "$f" -o "seg/$c.nii.gz" --ml --quiet --nr_thr_saving 1 || echo "::warning::$c failed"
+          done
+          python -m bench.metrics data/img data/lab seg metrics.csv
+          echo "==== metrics.csv ===="; cat metrics.csv; echo "==== end ===="
+          { echo '```'; cat metrics.csv; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+          test "$(wc -l < metrics.csv)" -gt 1
+      - name: Remove data
+        if: always()
+        run: rm -rf raw_img raw_lab data seg
