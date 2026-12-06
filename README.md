@@ -23,5 +23,5 @@ evaluation cases; results with overlap are flagged as contaminated.
 ## Software
 - **TotalSegmentator** – Wasserthal J. et al., Radiology: Artificial Intelligence 2023. https://github.com/wasserth/TotalSegmentator
 
-© 2026 Artur Rebelo. Workflow code in this repository: all rights reserved unless stated otherwise.
+Workflow code in this repository: all rights reserved unless stated otherwise.
 Third-party models and data remain under their own licences.
