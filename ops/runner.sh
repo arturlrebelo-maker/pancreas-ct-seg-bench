@@ -26,6 +26,7 @@ curl -sL -o r.tgz https://github.com/actions/runner/releases/download/v\$V/actio
 tar xzf r.tgz && chown -R runner:runner /home/runner
 ./bin/installdependencies.sh
 sudo -u runner ./config.sh --unattended --url $REPO_URL --token $T --labels pancvasc --name azure-runner --replace
+echo "/home/runner/.local/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin" > .path && chown runner:runner .path
 ./svc.sh install runner && ./svc.sh start
 INIT
 az vm create -g $RG -n $VM -l $L --size $SIZE --image Ubuntu2204 --custom-data /tmp/runner-init.sh \
